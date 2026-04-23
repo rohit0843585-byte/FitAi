@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, WeightEntry } from '../../types';
-import { User, Pencil, Flame, LogOut, Ruler, Weight, Activity, Check, X } from 'lucide-react';
+import { User, Pencil, Flame, LogOut, Ruler, Weight, Activity, Check, X, Loader2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useFirebase } from '../../lib/FirebaseContext';
 import { calculateNutritionTargets } from '../../lib/gemini';
