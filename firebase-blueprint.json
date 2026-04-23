@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Individual user profile and fitness settings",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "age": { "type": "number" },
+        "gender": { "type": "string", "enum": ["male", "female", "other"] },
+        "height": { "type": "number" },
+        "weight": { "type": "number" },
+        "activityLevel": { "type": "string" },
+        "goals": { "type": "array", "items": { "type": "string" } },
+        "dailyCalorieGoal": { "type": "number" },
+        "proteinTarget": { "type": "number" },
+        "carbsTarget": { "type": "number" },
+        "fatTarget": { "type": "number" },
+        "waterTarget": { "type": "number" },
+        "supplements": { "type": "string" },
+        "detectedSupplements": { "type": "array", "items": { "type": "string" } },
+        "onboarded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "onboarded"]
+    },
+    "FoodEntry": {
+      "title": "Food Entry",
+      "description": "Log of a meal consumed",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "calories", "timestamp"]
+    },
+    "WaterEntry": {
+      "title": "Water Entry",
+      "description": "Log of water intake",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["amount", "timestamp"]
+    },
+    "WeightEntry": {
+      "title": "Weight Entry",
+      "description": "Periodic weight log",
+      "type": "object",
+      "properties": {
+        "weight": { "type": "number" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["weight", "date"]
+    },
+    "Post": {
+      "title": "Social Post",
+      "description": "Post shared on social feed",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "content": { "type": "string" },
+        "metrics": { "type": "object" },
+        "likesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "content", "createdAt"]
+    },
+    "Comment": {
+      "title": "Post Comment",
+      "description": "Comment on a social post",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "content", "createdAt"]
+    },
+    "StagedFood": {
+      "title": "Staged Food",
+      "description": "Temporary log before confirmation",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SupplementEntry": {
+      "title": "Supplement Entry",
+      "description": "Log of supplement intake",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["creatine", "protein", "other"] },
+        "amount": { "type": "number" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profile collection"
+    },
+    "/users/{userId}/foodEntries/{entryId}": {
+      "schema": "FoodEntry",
+      "description": "Subcollection for daily food logs"
+    },
+    "/users/{userId}/stagedFoods/{stagedId}": {
+      "schema": "StagedFood",
+      "description": "Subcollection for foods awaiting logging"
+    },
+    "/users/{userId}/supplementEntries/{entryId}": {
+      "schema": "SupplementEntry",
+      "description": "Subcollection for supplement tracking"
+    },
+    "/users/{userId}/waterEntries/{entryId}": {
+      "schema": "WaterEntry",
+      "description": "Subcollection for hydration logs"
+    },
+    "/users/{userId}/weightHistory/{entryId}": {
+      "schema": "WeightEntry",
+      "description": "Subcollection for weight tracking"
+    },
+    "/posts/{postId}": {
+      "schema": "Post",
+      "description": "Public social feed posts"
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": "Comment",
+      "description": "Comments on social posts"
+    }
+  }
+}
