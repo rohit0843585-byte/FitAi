@@ -4,7 +4,7 @@ import { UserProfile, Exercise, WorkoutPlan } from '../../types';
 import { useFirebase } from '../../lib/FirebaseContext';
 import { Dumbbell, Play, Timer, Sparkles, ChevronRight, Activity, Zap, Move, RefreshCw, Loader2, CheckCircle2, ChevronDown, ListChecks, Lightbulb } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { generateDailyWorkout } from '../../lib/gemini';
+import { generateDailyWorkout } from '../../lib/ai';
 
 interface WorkoutViewProps {
   profile: UserProfile;
@@ -13,6 +13,7 @@ interface WorkoutViewProps {
 export default function WorkoutView({ profile }: WorkoutViewProps) {
   const { saveWorkoutPlan } = useFirebase();
   const [isGenerating, setIsGenerating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sessionActive, setSessionActive] = useState(false);
   const [expandedEx, setExpandedEx] = useState<string | null>(null);
 
@@ -21,6 +22,7 @@ export default function WorkoutView({ profile }: WorkoutViewProps) {
 
   const handleGenerateWorkout = async () => {
     setIsGenerating(true);
+    setErrorMsg(null);
     setExpandedEx(null);
     try {
       const result = await generateDailyWorkout(profile);
@@ -31,9 +33,12 @@ export default function WorkoutView({ profile }: WorkoutViewProps) {
           createdAt: new Date().toISOString()
         };
         await saveWorkoutPlan(newPlan);
+      } else {
+        setErrorMsg("Failed to generate workout. AI returned empty data.");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Workout generation failed:", error);
+      setErrorMsg(error.message || "Unable to fetch AI data");
     } finally {
       setIsGenerating(false);
     }
@@ -75,6 +80,16 @@ export default function WorkoutView({ profile }: WorkoutViewProps) {
           {isGenerating ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-5 h-5" />}
         </button>
       </div>
+
+      {errorMsg && (
+        <motion.div 
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-[11px] font-bold text-center"
+        >
+          {errorMsg}
+        </motion.div>
+      )}
 
       {exercises.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center space-y-8 py-20">

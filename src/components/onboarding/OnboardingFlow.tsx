@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, Gender, ActivityLevel, Goal, SupplementSelection } from '../../types';
 import { ChevronRight, ChevronLeft, Check, Sparkles, Loader2, Pill, Zap, X, Armchair, Footprints, Dumbbell, Activity, User, Ruler, Weight, Calendar } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { calculateNutritionTargets } from '../../lib/gemini';
+import { calculateNutritionTargets } from '../../lib/ai';
 
 interface OnboardingFlowProps {
   onComplete: (profile: UserProfile) => void;
@@ -62,6 +62,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         carbsTarget: targets?.carbs || 250,
         fatTarget: targets?.fat || 65,
         waterTarget: targets?.water || 3.5,
+        vitaminDTarget: targets?.vitaminD || 0.015,
+        calciumTarget: targets?.calcium || 1000,
+        zincTarget: targets?.zinc || 11,
         detectedSupplements: detected, // Ensure our fixed selection overrides AI detection for UI consistency
         onboarded: true,
         streak: 1,
@@ -78,6 +81,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         carbsTarget: 200,
         fatTarget: 60,
         waterTarget: 2.5,
+        vitaminDTarget: 0.015,
+        calciumTarget: 1000,
+        zincTarget: 11,
         detectedSupplements: [],
         onboarded: true,
       });

@@ -136,8 +136,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const addFood = async (food: Omit<FoodEntry, 'id'>) => {
     if (!userId) return;
     try {
+      // Optimistic update for localStorage to fulfill user request for immediate feedback
+      const savedFoods = localStorage.getItem("foods");
+      const currentFoods = savedFoods ? JSON.parse(savedFoods) : [];
+      const optimisticFood = { ...food, id: 'temp_' + Date.now() };
+      localStorage.setItem("foods", JSON.stringify([optimisticFood, ...currentFoods]));
+
       const foodRef = collection(db, 'users', userId, 'foodEntries');
-      await addDoc(foodRef, { ...food, timestamp: serverTimestamp() });
+      await addDoc(foodRef, { 
+        ...food, 
+        fat: (food as any).fats || food.fat, // Handle both 'fat' and 'fats'
+        timestamp: serverTimestamp() 
+      });
       await updateStreak();
     } catch (error) {
       handleFirestoreError(error, 'create', `users/${userId}/foodEntries`);

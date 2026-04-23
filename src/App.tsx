@@ -25,7 +25,18 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<'home' | 'chat' | 'workout' | 'progress'>('home');
   const [activeView, setActiveView] = useState<'chat' | 'plans'>('chat');
   
-  const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
+  const [foodEntries, setFoodEntries] = useState<FoodEntry[]>(() => {
+    const saved = localStorage.getItem("foods");
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error("Failed to parse saved foods:", e);
+        return [];
+      }
+    }
+    return [];
+  });
   const [waterEntries, setWaterEntries] = useState<WaterEntry[]>([]);
   const [weightHistory, setWeightHistory] = useState<WeightEntry[]>([]);
   const [supplementEntries, setSupplementEntries] = useState<SupplementEntry[]>([]);
@@ -36,7 +47,9 @@ function MainApp() {
 
     const qFood = query(collection(db, 'users', userId, 'foodEntries'), orderBy('timestamp', 'desc'));
     const unsubFood = onSnapshot(qFood, (snap) => {
-      setFoodEntries(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodEntry)));
+      const foods = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodEntry));
+      setFoodEntries(foods);
+      localStorage.setItem("foods", JSON.stringify(foods));
     });
 
     const qWater = query(collection(db, 'users', userId, 'waterEntries'), orderBy('timestamp', 'desc'));

@@ -1,9 +1,9 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, FoodEntry, WaterEntry, SupplementEntry } from '../../types';
-import { Plus, Droplets, Flame, Utensils, Zap, Search, Loader2, X, Check, Droplet, ArrowRight, Pill, FlaskConical, Pencil } from 'lucide-react';
+import { Plus, Droplets, Flame, Utensils, Zap, Search, Loader2, X, Check, Droplet, ArrowRight, Pill, FlaskConical, Pencil, Sun, Shield, ChevronDown, ChevronUp, Info } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { askNutritionAssistant, analyzeSupplementNutrition } from '../../lib/gemini';
+import { askNutritionAssistant, analyzeSupplementNutrition } from '../../lib/ai';
 import { useFirebase } from '../../lib/FirebaseContext';
 import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
@@ -26,6 +26,9 @@ interface StagedFood {
   protein: number;
   carbs: number;
   fat: number;
+  vitaminD: number;
+  calcium: number;
+  zinc: number;
   isLogged?: boolean;
 }
 
@@ -43,6 +46,7 @@ export default function Dashboard({
   const [foodInput, setFoodInput] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [stagedFoods, setStagedFoods] = useState<StagedFood[]>([]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -68,9 +72,27 @@ export default function Dashboard({
     });
   }, [foodEntries]);
 
-  const caloriesConsumed = useMemo(() => 
-    todayEntries.reduce((sum, e) => sum + e.calories, 0),
-  [todayEntries]);
+  const totals = useMemo(() => {
+    return todayEntries.reduce((acc, e) => ({
+      calories: acc.calories + (e.calories || 0),
+      protein: acc.protein + (e.protein || 0),
+      carbs: acc.carbs + (e.carbs || 0),
+      fat: acc.fat + (e.fat || 0),
+      vitaminD: acc.vitaminD + (e.vitaminD || 0),
+      calcium: acc.calcium + (e.calcium || 0),
+      zinc: acc.zinc + (e.zinc || 0)
+    }), {
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+      vitaminD: 0,
+      calcium: 0,
+      zinc: 0
+    });
+  }, [todayEntries]);
+
+  const caloriesConsumed = totals.calories;
 
   const waterToday = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
@@ -138,20 +160,33 @@ export default function Dashboard({
   const handleAIAnalysis = async () => {
     if (!foodInput.trim()) return;
     setIsAnalyzing(true);
+    console.log("Analyzing food input:", foodInput); // Debug log
+    
     try {
       const result = await askNutritionAssistant(`Analyze this food for calorie and macro logging: ${foodInput}`);
+      console.log("AI Response received:", result); // Debug log
+      
       if (result) {
+        // Add to staged foods as requested, NOT directly to totals
         await addStagedFood({
           name: result.mealName || foodInput,
           calories: result.calories,
           protein: result.protein,
           carbs: result.carbs,
-          fat: result.fat,
+          fat: result.fats || result.fat,
+          vitaminD: result.vitaminD || 0,
+          calcium: result.calcium || 0,
+          zinc: result.zinc || 0,
+          createdAt: new Date().toISOString()
         });
+        
         setFoodInput('');
+      } else {
+        throw new Error("No data received from AI");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("AI Analysis failed:", error);
+      alert("Food Log Error: " + (error?.message || "Check your internet or API key and try again."));
     } finally {
       setIsAnalyzing(false);
     }
@@ -164,6 +199,9 @@ export default function Dashboard({
       protein: food.protein,
       carbs: food.carbs,
       fat: food.fat,
+      vitaminD: food.vitaminD,
+      calcium: food.calcium,
+      zinc: food.zinc,
       timestamp: new Date().toISOString()
     });
     await deleteStagedFood(food.id);
@@ -193,6 +231,9 @@ export default function Dashboard({
           protein: nutrition.protein,
           carbs: nutrition.carbs,
           fat: nutrition.fat,
+          vitaminD: nutrition.vitaminD || 0,
+          calcium: nutrition.calcium || 0,
+          zinc: nutrition.zinc || 0,
           timestamp: new Date().toISOString()
         });
       }
@@ -275,43 +316,49 @@ export default function Dashboard({
                     </defs>
                 </svg>
                 <div className="absolute flex flex-col items-center justify-center text-center space-y-1">
-                    <motion.span 
+                    <motion.div 
                       key={caloriesRemaining}
                       initial={{ scale: 0.8, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
-                      className="text-5xl font-black italic tracking-tighter"
+                      className="flex flex-col items-center"
                     >
-                      {caloriesRemaining.toLocaleString()}
-                    </motion.span>
-                    <span className="text-[10px] text-slate-500 font-extrabold uppercase tracking-[3px]">Calories Left</span>
+                      <span className="text-4xl font-black italic tracking-tighter">
+                        {caloriesRemaining.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-extrabold uppercase tracking-[3px] mt-1">kcal remaining</span>
+                    </motion.div>
                 </div>
             </div>
         </div>
 
-        {/* Macro Container with Consumption/Target display */}
-        <div className="grid grid-cols-3 gap-3 px-2">
+        {/* Top Nutrition Section - Macros & Micros */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 px-2">
             {[
-                { label: 'Protein', value: protein, color: '#6366f1', target: proteinTarget },
-                { label: 'Carbs', value: carbs, color: '#06b6d4', target: carbsTarget },
-                { label: 'Fats', value: fat, color: '#f43f5e', target: fatTarget }
-            ].map(macro => (
-                <div key={macro.label} className="glass-card rounded-[2rem] p-4 flex flex-col border border-white/5 h-full relative overflow-hidden group">
+                { label: 'Protein', value: totals.protein, color: '#6366f1', target: profile.proteinTarget || 120, unit: 'g', icon: <Zap className="w-3 h-3" /> },
+                { label: 'Carbs', value: totals.carbs, color: '#06b6d4', target: profile.carbsTarget || 200, unit: 'g', icon: <Utensils className="w-3 h-3" /> },
+                { label: 'Fats', value: totals.fat, color: '#f43f5e', target: profile.fatTarget || 60, unit: 'g', icon: <Droplet className="w-3 h-3" /> },
+                { label: 'Vitamin D', value: totals.vitaminD, color: '#fbbf24', target: profile.vitaminDTarget || 0.015, unit: 'mg', icon: <Sun className="w-3 h-3" /> },
+                { label: 'Calcium', value: totals.calcium, color: '#cbd5e1', target: profile.calciumTarget || 1000, unit: 'mg', icon: <Info className="w-3 h-3" /> },
+                { label: 'Zinc', value: totals.zinc, color: '#94a3b8', target: profile.zincTarget || 11, unit: 'mg', icon: <Shield className="w-3 h-3" /> }
+            ].map(nutrient => (
+                <div key={nutrient.label} className="glass-card rounded-[1.5rem] p-4 flex flex-col border border-white/5 h-full relative overflow-hidden group">
                     <div className="absolute inset-0 bg-gradient-to-br from-white/[0.02] to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                    <div className="flex flex-col items-center flex-1 justify-center relative z-10">
-                        <div className="text-sm font-black italic">{macro.value}g / {macro.target}g</div>
-                        <div className="text-[8px] text-slate-500 font-black uppercase mt-1 tracking-widest">{macro.label}</div>
-                    </div>
-                    <div className="mt-auto pt-3 relative z-10">
-                        <div className="text-[7px] text-slate-600 font-bold uppercase mb-1 flex justify-between">
-                            <span>{Math.max(0, macro.target - macro.value)}g Left</span>
-                            <span>{Math.round((macro.value / macro.target) * 100)}%</span>
+                    <div className="flex items-center gap-2 mb-2 relative z-10">
+                        <div className="p-1.5 rounded-lg bg-white/5 text-slate-400 group-hover:text-white transition-colors">
+                            {nutrient.icon}
                         </div>
+                        <span className="text-[8px] text-slate-500 font-black uppercase tracking-widest">{nutrient.label}</span>
+                    </div>
+                    <div className="flex flex-col relative z-10">
+                        <div className="text-[10px] font-black italic">{nutrient.value.toFixed(nutrient.unit === 'mg' && nutrient.value < 1 ? 3 : 1)}{nutrient.unit} / {nutrient.target}{nutrient.unit}</div>
+                    </div>
+                    <div className="mt-auto pt-2 relative z-10">
                         <div className="h-1 bg-white/5 rounded-full relative overflow-hidden">
                             <motion.div 
                                 initial={{ width: 0 }}
-                                animate={{ width: `${Math.min(100, (macro.value / macro.target) * 100)}%` }}
-                                style={{ backgroundColor: macro.color }}
-                                className="absolute top-0 left-0 h-full rounded-full shadow-[0_0_8px_rgba(34,211,238,0.2)]"
+                                animate={{ width: `${Math.min(100, (nutrient.value / nutrient.target) * 100)}%` }}
+                                style={{ backgroundColor: nutrient.color }}
+                                className="absolute top-0 left-0 h-full rounded-full shadow-[0_0_8px_rgba(255,255,255,0.1)]"
                             />
                         </div>
                     </div>
@@ -442,6 +489,72 @@ export default function Dashboard({
           {/* Staged Food List */}
           <div className="min-h-[100px] max-h-[300px] overflow-y-auto pr-2 no-scrollbar space-y-3">
              <AnimatePresence mode="popLayout">
+                {/* Recent Logged Foods (Today's Entries) */}
+                {todayEntries.map((food) => (
+                  <motion.div 
+                    key={food.id}
+                    layout
+                    initial={{ opacity: 0, x: -20, scale: 0.9 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.8 }}
+                    className="glass-card rounded-[1.8rem] p-4 border border-emerald-500/10 flex flex-col gap-4 group bg-emerald-500/5"
+                  >
+                    <div className="flex items-center gap-4 w-full">
+                      <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-400 font-bold">
+                         <Check className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1 min-w-0" onClick={() => setExpandedId(expandedId === food.id ? null : food.id)}>
+                        <h4 className="text-sm font-black italic tracking-tight truncate">{food.name}</h4>
+                        <p className="text-[10px] text-slate-500 font-black uppercase tracking-wider">
+                           {food.calories} Cal
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button 
+                          onClick={() => setExpandedId(expandedId === food.id ? null : food.id)}
+                          className="w-8 h-8 rounded-full bg-white/5 text-slate-500 flex items-center justify-center"
+                        >
+                          {expandedId === food.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                        <div className="text-[8px] font-black uppercase text-slate-600 bg-white/5 px-2 py-1 rounded-md">
+                           Logged
+                        </div>
+                      </div>
+                    </div>
+
+                    <AnimatePresence>
+                      {expandedId === food.id && (
+                        <motion.div 
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/5 mt-2">
+                            {[
+                                { label: 'Protein', value: food.protein, unit: 'g', icon: <Zap className="w-3 h-3 text-indigo-400" /> },
+                                { label: 'Carbs', value: food.carbs, unit: 'g', icon: <Utensils className="w-3 h-3 text-cyan-400" /> },
+                                { label: 'Fats', value: food.fat, unit: 'g', icon: <Droplet className="w-3 h-3 text-rose-400" /> },
+                                { label: 'Vitamin D', value: food.vitaminD, unit: 'mg', icon: <Sun className="w-3 h-3 text-amber-400" /> },
+                                { label: 'Calcium', value: food.calcium, unit: 'mg', icon: <Info className="w-3 h-3 text-slate-300" /> },
+                                { label: 'Zinc', value: food.zinc, unit: 'mg', icon: <Shield className="w-3 h-3 text-slate-400" /> }
+                            ].map(item => (
+                              <div key={item.label} className="flex flex-col p-2 bg-white/5 rounded-2xl border border-white/5">
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  {item.icon}
+                                  <span className="text-[8px] font-black uppercase text-slate-500">{item.label}</span>
+                                </div>
+                                <div className="text-xs font-black italic">{(item.value || 0).toFixed(item.unit === 'mg' && item.value < 1 ? 3 : 1)}{item.unit}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </motion.div>
+                ))}
+
+                {/* Staged Foods (Remaining suggestions) */}
                 {stagedFoods.map((food) => (
                   <motion.div 
                     key={food.id}
@@ -450,42 +563,80 @@ export default function Dashboard({
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.8 }}
                     className={cn(
-                      "glass-card rounded-[1.8rem] p-4 border border-white/5 flex items-center gap-4 group",
+                      "glass-card rounded-[1.8rem] p-4 border border-white/5 flex flex-col gap-4 group",
                       food.isLogged ? "opacity-40 grayscale" : ""
                     )}
                   >
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center text-indigo-400 font-bold group-hover:scale-110 transition-transform">
-                       <Utensils className="w-5 h-5" />
+                    <div className="flex items-center gap-4 w-full">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center text-indigo-400 font-bold group-hover:scale-110 transition-transform">
+                         <Utensils className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1 min-w-0" onClick={() => setExpandedId(expandedId === food.id ? null : food.id)}>
+                        <h4 className="text-sm font-black italic tracking-tight truncate">{food.name}</h4>
+                        <p className="text-[10px] text-slate-500 font-black uppercase tracking-wider">
+                           {food.calories} Cal
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button 
+                          onClick={() => setExpandedId(expandedId === food.id ? null : food.id)}
+                          className="w-8 h-8 rounded-full bg-white/5 text-slate-500 flex items-center justify-center"
+                        >
+                          {expandedId === food.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                         {!food.isLogged && (
+                           <>
+                              <button 
+                                onClick={() => handleLogFood(food)}
+                                className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center hover:bg-emerald-500 hover:text-white transition-all active:scale-90 shadow-lg shadow-emerald-500/10"
+                              >
+                                <Plus className="w-5 h-5" />
+                              </button>
+                              <button 
+                                onClick={() => removeStagedFood(food.id)}
+                                className="w-9 h-9 rounded-xl bg-white/5 text-slate-600 flex items-center justify-center hover:bg-pink-500/10 hover:text-pink-500 transition-all active:scale-90"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                           </>
+                         )}
+                         {food.isLogged && (
+                           <div className="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center text-white">
+                              <Check className="w-4 h-4" />
+                           </div>
+                         )}
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-sm font-black italic tracking-tight truncate">{food.name}</h4>
-                      <p className="text-[10px] text-slate-500 font-black uppercase tracking-wider">
-                         {food.calories} Cal • P:{food.protein}g C:{food.carbs}g F:{food.fat}g
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                       {!food.isLogged && (
-                         <>
-                            <button 
-                              onClick={() => handleLogFood(food)}
-                              className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center hover:bg-emerald-500 hover:text-white transition-all active:scale-90"
-                            >
-                              <Plus className="w-5 h-5" />
-                            </button>
-                            <button 
-                              onClick={() => removeStagedFood(food.id)}
-                              className="w-9 h-9 rounded-xl bg-white/5 text-slate-600 flex items-center justify-center hover:bg-pink-500/10 hover:text-pink-500 transition-all active:scale-90"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                         </>
-                       )}
-                       {food.isLogged && (
-                         <div className="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center text-white">
-                            <Check className="w-4 h-4" />
-                         </div>
-                       )}
-                    </div>
+
+                    <AnimatePresence>
+                      {expandedId === food.id && (
+                        <motion.div 
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/5 mt-2">
+                            {[
+                                { label: 'Protein', value: food.protein, unit: 'g', icon: <Zap className="w-3 h-3 text-indigo-400" /> },
+                                { label: 'Carbs', value: food.carbs, unit: 'g', icon: <Utensils className="w-3 h-3 text-cyan-400" /> },
+                                { label: 'Fats', value: food.fat, unit: 'g', icon: <Droplet className="w-3 h-3 text-rose-400" /> },
+                                { label: 'Vitamin D', value: food.vitaminD, unit: 'mg', icon: <Sun className="w-3 h-3 text-amber-400" /> },
+                                { label: 'Calcium', value: food.calcium, unit: 'mg', icon: <Info className="w-3 h-3 text-slate-300" /> },
+                                { label: 'Zinc', value: food.zinc, unit: 'mg', icon: <Shield className="w-3 h-3 text-slate-400" /> }
+                            ].map(item => (
+                              <div key={item.label} className="flex flex-col p-2 bg-white/5 rounded-2xl border border-white/5">
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  {item.icon}
+                                  <span className="text-[8px] font-black uppercase text-slate-500">{item.label}</span>
+                                </div>
+                                <div className="text-xs font-black italic">{item.value?.toFixed(item.unit === 'mg' && item.value < 1 ? 3 : 1)}{item.unit}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </motion.div>
                 ))}
                 {stagedFoods.length === 0 && !isAnalyzing && (
@@ -509,7 +660,7 @@ export default function Dashboard({
                         <h3 className="text-xl font-black italic tracking-tighter text-white">Daily Hydration</h3>
                     </div>
                     <p className="text-[10px] text-slate-500 font-black uppercase tracking-[2px]">
-                      {(waterToday / 1000).toFixed(1)}L / {waterTarget}L Goal
+                      {(waterToday / 1000).toFixed(1)}L / {waterTarget.toFixed(1)}L Goal
                     </p>
                 </div>
                 {isEditingWater ? (

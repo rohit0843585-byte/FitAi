@@ -1,184 +1,297 @@
 import express from 'express';
-import { GoogleGenAI } from '@google/genai';
-import { 
-  nutritionAssistantSchema, 
-  planSchema, 
-  nutritionTargetSchema, 
-  workoutPlanSchema, 
-  supplementNutritionSchema 
-} from '../src/lib/gemini';
+import { HfInference } from '@huggingface/inference';
 
 const app = express();
 app.use(express.json());
 
-// Gemini Setup
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+const hf = new HfInference(process.env.HF_API_KEY || '');
+
+// Performance: Simple in-memory cache
+const aiCache = new Map<string, { data: any, timestamp: number }>();
+const CACHE_TTL = 1000 * 60 * 60; // 1 hour
+
+// Support for standard models
+const PRIMARY_MODEL = "meta-llama/Meta-Llama-3-8B-Instruct";
+const FALLBACK_MODEL = "mistralai/Mistral-7B-Instruct-v0.3";
+
+/**
+ * Robust JSON extraction from AI response
+ */
+function extractJSON(text: string) {
+  console.log("Raw AI Response:", text); // Debug log
+  try {
+    const cleaned = text.trim();
+    // Remove potential markdown blocks
+    const jsonStr = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
+    return JSON.parse(jsonStr);
+  } catch (e) {
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        console.log("Extracted JSON from block:", parsed);
+        return parsed;
+      } catch (innerE) {
+        console.error("Failed to parse matched JSON block:", innerE);
+      }
+    }
+    throw new Error("Could not extract valid JSON from AI response.");
+  }
+}
+
+async function callHFAI(prompt: string, systemInstruction: string = "You are a helpful assistant.", retryCount: number = 2) {
+  const cacheKey = `${systemInstruction}:${prompt}`;
+  const cached = aiCache.get(cacheKey);
+  
+  if (cached && (Date.now() - cached.timestamp < CACHE_TTL)) {
+    console.log("Serving from cache...");
+    return cached.data;
+  }
+
+  const apiKey = process.env.HF_API_KEY;
+  if (!apiKey) {
+    throw new Error("HF_API_KEY is not configured.");
+  }
+
+  const model = retryCount < 2 ? FALLBACK_MODEL : PRIMARY_MODEL;
+
+  try {
+    const response = await hf.chatCompletion({
+      model: model,
+      messages: [
+        { 
+          role: "system", 
+          content: `${systemInstruction} 
+          CRITICAL: Return ONLY a valid JSON object. 
+          No conversation, no markdown, no explanation, no extra text. 
+          The response must start with '{' and end with '}'.` 
+        },
+        { role: "user", content: prompt }
+      ],
+      max_tokens: 1000,
+      temperature: 0.1,
+    });
+
+    const content = response.choices[0].message.content;
+    if (!content) throw new Error("Empty response from Hugging Face AI");
+    
+    const result = extractJSON(content);
+    console.log("Extracted JSON:", result); // Debug log for parsed data
+    
+    // Save to cache
+    aiCache.set(cacheKey, { data: result, timestamp: Date.now() });
+    
+    return result;
+  } catch (error: any) {
+    console.error(`HF AI Error (Model: ${model}, Retry: ${2 - retryCount}):`, error?.message || error);
+    
+    if (retryCount > 0) {
+        console.log(`Retrying... (${retryCount} left)`);
+        return callHFAI(prompt, systemInstruction, retryCount - 1);
+    }
+    
+    throw error;
+  }
+}
+
+/**
+ * Fallback Manual Calculations
+ */
+function calculateFallbackTargets(profile: any) {
+  const weight = profile.weight || 70;
+  const height = profile.height || 170;
+  const age = profile.age || 25;
+  const gender = profile.gender || 'male';
+  
+  // Revised Harris-Benedict Formula
+  let bmr = 0;
+  if (gender === 'male') {
+    bmr = 88.362 + (13.397 * weight) + (4.799 * height) - (5.677 * age);
+  } else {
+    bmr = 447.593 + (9.247 * weight) + (3.098 * height) - (4.330 * age);
+  }
+
+  // Activity Multiplier
+  const activityLevels: any = {
+    'Sedentary': 1.2,
+    'Light': 1.375,
+    'Moderate': 1.55,
+    'Active': 1.725,
+    'Very Active': 1.9
+  };
+  const multiplier = activityLevels[profile.activityLevel || profile.activity] || 1.2;
+  let calories = Math.round(bmr * multiplier);
+
+  // Goal Adjustment
+  if (profile.goal === 'Lose Weight') calories -= 500;
+  if (profile.goal === 'Gain Muscle') calories += 400;
+
+  // Water Calculation: Base weight * 0.033
+  let water = weight * 0.033;
+  if (profile.activityLevel === 'Active' || profile.activityLevel === 'Very Active') water += 0.5;
+  if (profile.goal === 'Stamina') water += 0.3;
+  
+  // Check for creatine in detected supplements or if mentioned
+  const hasCreatine = (profile.detectedSupplements || []).some((s: string) => s.toLowerCase().includes('creatine'));
+  if (hasCreatine) water += 1.0;
+
+  return {
+    calories,
+    protein: Math.round(weight * 2.0), // Fixed protein target for muscle retention
+    carbs: Math.round((calories * 0.45) / 4),
+    fats: Math.round((calories * 0.25) / 9),
+    water_liters: Number(water.toFixed(1)),
+    vitamin_d: 0.015, // 15mcg (0.015mg) as general target
+    calcium: 1000, // 1000mg
+    zinc: 11, // 11mg
+    detectedSupplements: []
+  };
+}
 
 // API Routes
 app.post('/api/ai/workout', async (req, res) => {
   try {
     const { profile } = req.body;
-    
-    const prompt = `Act as an elite AI Fitness Coach. 
-    Generate a highly personalized daily workout session for:
+    const system = "You are an elite AI Fitness Coach. Return ONLY valid JSON.";
+    const prompt = `Generate a personalized daily workout session for:
     Profile: ${JSON.stringify(profile)}
-    Goals: ${(profile.goals || []).join(', ')}
+    Return ONLY JSON:
+    {
+      "exercises": [
+        {
+          "id": string,
+          "name": string,
+          "description": string,
+          "durationReps": string,
+          "difficulty": "Beginner" | "Intermediate" | "Advanced",
+          "type": string,
+          "previewUrl": string,
+          "instructions": string[],
+          "tips": string
+        }
+      ]
+    }`;
 
-    Requirements:
-    - Exercises must cover: Running, Sprinting (if possible), Strength, Cardio, and Stretching.
-    - If goals include 'height', focus more on stretching and vertical jumps.
-    - If goals include 'stamina', focus on high-intensity intervals and cardio.
-    - Assign realistic durations/reps based on activity level.
-    - Difficulty levels: Beginner, Intermediate, or Advanced.
-    - instructions: Provide 4-5 clear, easy step-by-step instructions.
-    - tips: Provide one critical form tip.
-    - previewUrl: Return a single keyword or short phrase that describes the exercise perfectly for an image search.
-    - Each exercise should have a unique ID like 'ex_1', 'ex_2'.`;
-
-    const response = await (ai as any).models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: workoutPlanSchema,
-      },
+    const data = await callHFAI(prompt, system);
+    res.json(data);
+  } catch (error: any) {
+    console.error("Workout Fallback Triggered");
+    res.json({
+      exercises: [
+        { id: "f1", name: "Pushups", description: "Standard pushups", durationReps: "3 sets of 12", difficulty: "Beginner", type: "Strength", previewUrl: "pushups", instructions: ["Hands shoulder width", "Lower body", "Push back up"], tips: "Keep core tight" },
+        { id: "f2", name: "Squats", description: "Bodyweight squats", durationReps: "3 sets of 15", difficulty: "Beginner", type: "Strength", previewUrl: "squats", instructions: ["Feet shoulder width", "Lower hips", "Stand back up"], tips: "Chest up" }
+      ]
     });
-
-    res.json(JSON.parse(response.text));
-  } catch (error) {
-    console.error("Workout API Error:", error);
-    res.status(500).json({ error: "Failed to generate workout" });
   }
 });
 
 app.post('/api/ai/targets', async (req, res) => {
+  const { profile } = req.body;
   try {
-    const { profile } = req.body;
-
-    const prompt = `Act as an expert sports nutritionist. 
-    Calculate daily calorie and macronutrient targets based on:
-    Profile: ${JSON.stringify(profile)}
-    Goals: ${profile.goals.join(', ')}
-    Supplements user mentioned: ${profile.supplements}
-
-    Hydration Logic (CRITICAL):
-    1. Base formula: Water (L) = Weight (kg) * 0.033
-    2. Adjustments:
-       - If activity level is 'moderately_active' add +0.5L, 'very_active' add +1.0L.
-       - If goals include 'stamina', add +0.5L.
-       - If 'creatine' is detected (check supplementSelection or text), add exactly +1.0L.
-       - If 'protein' only, no extra water needed beyond activity adjustments.
+    const system = "You are an expert sports nutritionist. Return ONLY valid JSON.";
+    const prompt = `Calculate total daily nutrition targets for:
+    Age: ${profile.age}, Weight: ${profile.weight}kg, Height: ${profile.height}cm, Activity: ${profile.activityLevel}, Goal: ${profile.goal}
     
-    Other Logic:
-    - Protein target: 1.6g-2.2g per kg.
-    - Carbs: 45-55% of calories.
-    - Fats: 20-30% of calories.
-    - Calorie goal should reflect primary goal (deficit for lose, surplus for gain).
-    - Detect 'creatine' and 'protein' from the supplement selection or text.`;
+    Water Rule: Base = weight * 0.033. +0.5L if Active. +1.0L if using Creatine.
+    
+    Return ONLY JSON:
+    {
+      "calories": number,
+      "protein": number,
+      "carbs": number,
+      "fats": number,
+      "water_liters": number,
+      "vitamin_d": number,
+      "calcium": number,
+      "zinc": number,
+      "detectedSupplements": string[]
+    }
+    No explanation.`;
 
-    const response = await (ai as any).models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: nutritionTargetSchema,
-      },
-    });
-
-    res.json(JSON.parse(response.text));
-  } catch (error) {
-    console.error("Targets API Error:", error);
-    res.status(500).json({ error: "Failed to calculate targets" });
+    const data = await callHFAI(prompt, system);
+    res.json(data);
+  } catch (error: any) {
+    console.error("Nutrition Targets Fallback Triggered");
+    res.json(calculateFallbackTargets(profile));
   }
 });
 
 app.post('/api/ai/chat', async (req, res) => {
   try {
     const { query } = req.body;
-    const response = await (ai as any).models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: query,
-      config: {
-        systemInstruction: `You are FitAI, a modern fitness assistant. 
-        Help the user track calories and macros. 
-        If they ask about an Indian meal (e.g., '2 roti', 'dal chawal'), give accurate estimates.
-        Respond in a mix of Hindi and English (Hinglish) as requested by the user, or pure English. 
-        Always be encouraging and focus on low-budget healthy Indian food.
-        Provide structured data for common food queries.`,
-        responseMimeType: "application/json",
-        responseSchema: nutritionAssistantSchema,
-      },
-    });
+    const system = "You are FitAI assistant. Respond in Hinglish/English. Return ONLY valid JSON.";
+    const prompt = `Calculate total nutrition for: "${query}"
+    
+    Return ONLY JSON:
+    {
+      "calories": number,
+      "protein": number,
+      "carbs": number,
+      "fats": number,
+      "vitamin_d": number,
+      "calcium": number,
+      "zinc": number,
+      "response": "Conversational advice",
+      "mealName": "Name of food identified"
+    }
+    No extra text.`;
 
-    res.json(JSON.parse(response.text));
-  } catch (error) {
-    console.error("Chat API Error:", error);
-    res.status(500).json({ error: "Failed to chat" });
+    const data = await callHFAI(prompt, system);
+    res.json(data);
+  } catch (error: any) {
+    res.json({
+      calories: 0, protein: 0, carbs: 0, fats: 0,
+      response: "Unable to connect to AI. Please try logging a specific food like '2 boiled eggs'.",
+      mealName: "Error"
+    });
   }
 });
 
 app.post('/api/ai/plan', async (req, res) => {
   try {
     const { profile } = req.body;
-
-    const prompt = `Generate a personalized 7-day meal plan and a 7-day workout routine.
-    User Profile: ${JSON.stringify(profile)}
-    The user has selected these goals: ${(profile.goals || []).join(', ')}.
+    const system = "You are a professional fitness planner. Return a JSON object for a 7-day plan.";
+    const prompt = `Generate a 7-day meal and workout plan for: ${JSON.stringify(profile)}
     
-    Personalization Requirements:
-    - If goals include 'lose': Lower calories, fat loss focus.
-    - If goals include 'gain': Higher protein, calorie surplus.
-    - If goals include 'height': Include specific longitudinal stretching and high jumps.
-    - If goals include 'stamina': Heavy cardio and endurance focus.
-    
-    Workouts MUST involve:
-    - Strength training
-    - Running/Sprinting
-    - Jumping exercises
-    - Stretching
-    - Cardio
-    
-    All workouts should be home-based or requires basic/no equipment.`;
+    Return exactly this JSON structure:
+    {
+      "mealPlan": [
+        { "day": "Monday", "breakfast": "Text", "lunch": "Text", "dinner": "Text", "macros": { "calories": 2000, "protein": 150, "carbs": 200, "fat": 60 } }
+      ],
+      "workoutRoutine": [
+        { "day": "Monday", "exercises": [ { "name": "Ex", "description": "Desc", "durationReps": "10", "type": "Strength", "intensity": "High" } ] }
+      ]
+    }`;
 
-    const response = await (ai as any).models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: planSchema,
-      },
-    });
-
-    res.json(JSON.parse(response.text));
-  } catch (error) {
-    console.error("Plan API Error:", error);
-    res.status(500).json({ error: "Failed to generate plan" });
+    const data = await callHFAI(prompt, system);
+    res.json(data);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "AI Connection Error" });
   }
 });
 
 app.post('/api/ai/supplement', async (req, res) => {
   try {
     const { name, grams } = req.body;
-
-    const prompt = `Analyze the nutritional content of this supplement:
-    Supplement: ${name}
-    Amount: ${grams}g
+    const system = "You are a supplement nutrition expert. Return a JSON object.";
+    const prompt = `Analyze supplement: ${name}, ${grams}g
     
-    Provide accurate estimates for calories, protein, carbs, fats, and water adjustment.`;
+    Return exactly this JSON structure:
+    {
+      "calories": 20,
+      "protein": 5,
+      "carbs": 0,
+      "fat": 0,
+      "vitamin_d": 0,
+      "calcium": 0,
+      "zinc": 0,
+      "waterAdjustment": 500
+    }`;
 
-    const response = await (ai as any).models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: supplementNutritionSchema,
-      },
-    });
-
-    res.json(JSON.parse(response.text));
-  } catch (error) {
-    console.error("Supplement API Error:", error);
-    res.status(500).json({ error: "Failed to analyze supplement" });
+    const data = await callHFAI(prompt, system);
+    res.json(data);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "AI Connection Error" });
   }
 });
 

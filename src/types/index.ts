@@ -22,6 +22,9 @@ export interface UserProfile {
   carbsTarget: number;
   fatTarget: number;
   waterTarget: number;
+  vitaminDTarget: number;
+  calciumTarget: number;
+  zincTarget: number;
   supplements: string; // user text (legacy)
   detectedSupplements: string[]; // ['creatine', 'protein', etc]
   supplementSelection: SupplementSelection;
@@ -60,6 +63,9 @@ export interface FoodEntry {
   protein: number;
   carbs: number;
   fat: number;
+  vitaminD: number;
+  calcium: number;
+  zinc: number;
   timestamp: any;
 }
 

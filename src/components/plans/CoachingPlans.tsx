@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile } from '../../types';
-import { generateFitnessPlan } from '../../lib/gemini';
+import { generateFitnessPlan } from '../../lib/ai';
 import { Sparkles, Utensils, Dumbbell, Loader2, Calendar, Heart, Zap, Flame, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useFirebase } from '../../lib/FirebaseContext';

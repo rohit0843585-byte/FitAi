@@ -2,7 +2,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import apiApp from './api/index.js'; // Use .js for ES modules if needed, or just import
+import apiApp from './api/index'; 
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,9 +11,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // IMPORTANT: Use the same API logic as defined in api/index.ts
-  // Instead of re-mounting, let's just import the handler if possible, 
-  // or just copy the routes. To keep it clean, let's just import the default export.
+  app.use(express.json());
   app.use(apiApp);
 
   if (process.env.NODE_ENV !== 'production') {

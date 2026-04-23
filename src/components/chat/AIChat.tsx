@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, FoodEntry } from '../../types';
-import { askNutritionAssistant } from '../../lib/gemini';
+import { askNutritionAssistant } from '../../lib/ai';
 import { Send, Utensils, MessageCircle, Sparkles, Loader2, PlusCircle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -30,14 +30,21 @@ export default function AIChat({ profile, onAddFood }: AIChatProps) {
     setMessages(prev => [...prev, { role: 'user', text: userMsg }]);
     
     setIsTyping(true);
-    const aiResponse = await askNutritionAssistant(userMsg);
-    setIsTyping(false);
-
-    setMessages(prev => [...prev, { 
-      role: 'ai', 
-      text: aiResponse.response,
-      data: aiResponse.calories > 0 ? aiResponse : null
-    }]);
+    try {
+      const aiResponse = await askNutritionAssistant(userMsg);
+      setMessages(prev => [...prev, { 
+        role: 'ai', 
+        text: aiResponse.response,
+        data: aiResponse.calories > 0 ? aiResponse : null
+      }]);
+    } catch (error: any) {
+      setMessages(prev => [...prev, { 
+        role: 'ai', 
+        text: `Error: ${error.message || "Failed to connect to FitAI."}`
+      }]);
+    } finally {
+      setIsTyping(false);
+    }
   };
 
   return (
@@ -90,6 +97,22 @@ export default function AIChat({ profile, onAddFood }: AIChatProps) {
                       <div className="text-[8px] uppercase opacity-50">Fat</div>
                    </div>
                 </div>
+                {(msg.data.vitaminD > 0 || msg.data.calcium > 0 || msg.data.zinc > 0) && (
+                   <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5">
+                      <div className="text-center">
+                         <div className="text-[10px] font-bold text-amber-400">{msg.data.vitaminD?.toFixed(3)}mg</div>
+                         <div className="text-[7px] uppercase opacity-50">Vit D</div>
+                      </div>
+                      <div className="text-center">
+                         <div className="text-[10px] font-bold text-slate-300">{msg.data.calcium}mg</div>
+                         <div className="text-[7px] uppercase opacity-50">Calc</div>
+                      </div>
+                      <div className="text-center">
+                         <div className="text-[10px] font-bold text-slate-400">{msg.data.zinc}mg</div>
+                         <div className="text-[7px] uppercase opacity-50">Zinc</div>
+                      </div>
+                   </div>
+                )}
                 <button 
                   onClick={() => {
                     onAddFood({
@@ -99,6 +122,9 @@ export default function AIChat({ profile, onAddFood }: AIChatProps) {
                       protein: msg.data.protein,
                       carbs: msg.data.carbs,
                       fat: msg.data.fat,
+                      vitaminD: msg.data.vitaminD || 0,
+                      calcium: msg.data.calcium || 0,
+                      zinc: msg.data.zinc || 0,
                       timestamp: new Date().toISOString()
                     });
                   }}
